@@ -5,7 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #include <sys/stat.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 
 #include <array>
 #include <cstdint>
@@ -451,6 +453,7 @@ TEST_F(ModelFingerprintTest, HandlesZeroByteDirectoryAndFifoWeightPaths) {
     EXPECT_NE(dir_fp2, dir_fp1);
   }
 
+#if !defined(_WIN32)
   // FIFO (named pipe) parameter path must fail immediately with
   // INVALID_ARGUMENT instead of blocking in open().
   {
@@ -474,6 +477,7 @@ TEST_F(ModelFingerprintTest, HandlesZeroByteDirectoryAndFifoWeightPaths) {
                                                   out.data()));
     loom_serve_model_configuration_deinitialize(&config);
   }
+#endif  // !defined(_WIN32)
 }
 
 TEST_F(ModelFingerprintTest,
@@ -777,6 +781,7 @@ TEST_F(ModelFingerprintTest, SensitiveToOptionalVisionImageComponent) {
   EXPECT_NE(ComputeFromJson(alt_opt_json, dir_->path(), storage_fp_),
             ComputeFromJson(with_image_json, dir_->path(), storage_fp_));
 
+#if !defined(_WIN32)
   // Real I/O errors (e.g., EACCES) in optional image.assets must propagate
   // rather than being swallowed as "absent".
   if (geteuid() != 0) {
@@ -800,6 +805,7 @@ TEST_F(ModelFingerprintTest, SensitiveToOptionalVisionImageComponent) {
     chmod(locked.c_str(), 0600);
     std::filesystem::remove(locked);
   }
+#endif  // !defined(_WIN32)
 }
 
 TEST_F(ModelFingerprintTest, FailsCleanlyOnMissingFiles) {

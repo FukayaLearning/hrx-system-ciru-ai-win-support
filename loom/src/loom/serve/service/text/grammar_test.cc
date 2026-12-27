@@ -7,6 +7,9 @@
 #include "loom/serve/service/text/grammar.h"
 
 #include <algorithm>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -204,13 +207,23 @@ class ToolXmlParserHarness {
 };
 
 // Collects all set token IDs from a bitmask.
+static inline unsigned CountTrailingZeros32(uint32_t value) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  unsigned long index = 0;
+  _BitScanForward(&index, value);
+  return static_cast<unsigned>(index);
+#else
+  return static_cast<unsigned>(__builtin_ctz(value));
+#endif
+}
+
 std::vector<int32_t> AllowedTokens(const uint32_t* mask, size_t vocab_size) {
   std::vector<int32_t> out;
   const size_t words = (vocab_size + 31) / 32;
   for (size_t w = 0; w < words; ++w) {
     uint32_t bits = mask[w];
     while (bits != 0) {
-      const unsigned bit = static_cast<unsigned>(__builtin_ctz(bits));
+      const unsigned bit = CountTrailingZeros32(bits);
       const size_t id = w * 32 + bit;
       if (id < vocab_size) out.push_back(static_cast<int32_t>(id));
       bits &= bits - 1;

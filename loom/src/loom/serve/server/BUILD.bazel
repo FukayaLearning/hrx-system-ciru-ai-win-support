@@ -573,16 +573,10 @@ loom_cc_test(
     ],
 )
 
-_POSIX_TEST_COMPATIBILITY = select({
-    "@platforms//os:linux": [],
-    "@platforms//os:macos": [],
-    "//conditions:default": ["@platforms//:incompatible"],
-})
-
 loom_cc_test(
     name = "model_fingerprint_test",
     srcs = ["model_fingerprint_test.cc"],
-    target_compatible_with = _POSIX_TEST_COMPATIBILITY + loom_config_compatible_with([
+    target_compatible_with = loom_config_compatible_with([
         "//loom/config/emit:vm_binary",
     ]),
     deps = [

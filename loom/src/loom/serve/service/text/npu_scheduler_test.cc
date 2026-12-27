@@ -41,16 +41,32 @@ class ScopedEnvVar {
       old_value_ = existing;
     }
     if (value != nullptr) {
+#if defined(_WIN32)
+      _putenv_s(name, value);
+#else
       setenv(name, value, 1);
+#endif
     } else {
+#if defined(_WIN32)
+      _putenv_s(name, "");
+#else
       unsetenv(name);
+#endif
     }
   }
   ~ScopedEnvVar() {
     if (had_old_) {
+#if defined(_WIN32)
+      _putenv_s(name_.c_str(), old_value_.c_str());
+#else
       setenv(name_.c_str(), old_value_.c_str(), 1);
+#endif
     } else {
+#if defined(_WIN32)
+      _putenv_s(name_.c_str(), "");
+#else
       unsetenv(name_.c_str());
+#endif
     }
   }
 
