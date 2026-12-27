@@ -11,8 +11,10 @@
 #endif
 #include <windows.h>
 #include <process.h>
-#include <io.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <io.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -28,7 +30,7 @@ static inline int pthread_mutex_unlock(pthread_mutex_t* m) { LeaveCriticalSectio
 
 static inline int pthread_cond_init(pthread_cond_t* c, const void* a) { (void)a; InitializeConditionVariable(c); return 0; }
 static inline int pthread_cond_destroy(pthread_cond_t* c) { (void)c; return 0; }
-static inline int pthread_cond_wait(pthread_cond_t* c, pthread_mutex_t* m) { return SleepConditionVariableCS(c, m, INFINITE) ? 0 : -1; }
+static inline int pthread_cond_wait(pthread_cond_t* c, pthread_mutex_t* m) { return SleepConditionVariableCS(c, m, INFINITE) ? 0 : EINVAL; }
 static inline int pthread_cond_signal(pthread_cond_t* c) { WakeConditionVariable(c); return 0; }
 static inline int pthread_cond_broadcast(pthread_cond_t* c) { WakeAllConditionVariable(c); return 0; }
 
@@ -42,14 +44,23 @@ static unsigned __stdcall loom_pthread_trampoline(void* p) {
 static inline int pthread_create(pthread_t* th, const void* attr, void* (*fn)(void*), void* arg) {
   (void)attr;
   loom_pthread_trampoline_t* t = (loom_pthread_trampoline_t*)malloc(sizeof(*t));
-  if (!t) return -1;
+  if (!t) return ENOMEM;
   t->fn = fn; t->arg = arg;
   uintptr_t h = _beginthreadex(NULL, 0, loom_pthread_trampoline, t, 0, NULL);
-  if (!h) { free(t); return -1; }
+  if (!h) {
+    const int err = errno ? errno : EAGAIN;
+    free(t);
+    return err;
+  }
   *th = (HANDLE)h;
   return 0;
 }
-static inline int pthread_join(pthread_t th, void** ret) { (void)ret; WaitForSingleObject(th, INFINITE); CloseHandle(th); return 0; }
+static inline int pthread_join(pthread_t th, void** ret) {
+  WaitForSingleObject(th, INFINITE);
+  CloseHandle(th);
+  if (ret) *ret = NULL;
+  return 0;
+}
 static inline pthread_t pthread_self(void) { return GetCurrentThread(); }
 
 typedef struct { unsigned long long bits[16]; } cpu_set_t;
@@ -80,7 +91,10 @@ typedef long long ssize_t;
 #define unlink _unlink
 #define getpid _getpid
 static inline int loom_win_nanosleep(const struct timespec* req) {
-  Sleep((DWORD)(req->tv_sec * 1000LL + req->tv_nsec / 1000000LL));
+  long long ms = req->tv_sec * 1000LL + req->tv_nsec / 1000000LL;
+  if (ms == 0 && req->tv_nsec > 0) ms = 1;
+  if (ms < 0) ms = 0;
+  Sleep((DWORD)ms);
   return 0;
 }
 #define nanosleep(req, rem) loom_win_nanosleep(req)
@@ -94,10 +108,12 @@ static inline long loom_win_pread(int fd, void* buf, unsigned count, long long o
 #ifndef R_OK
 #define R_OK 4
 #endif
+// NOTE: Allocations with align > 16 use _aligned_malloc and MUST be released
+// with _aligned_free (not free). Prefer explicit platform helpers in callers.
 static inline int loom_win_posix_memalign(void** out, size_t align, size_t size) {
-  if (align <= 16) { *out = malloc(size); return *out ? 0 : 12; }
+  if (align <= 16) { *out = malloc(size); return *out ? 0 : ENOMEM; }
   *out = _aligned_malloc(size, align);
-  return *out ? 0 : 12;
+  return *out ? 0 : ENOMEM;
 }
 #define posix_memalign(out, align, size) loom_win_posix_memalign((out), (align), (size))
 #endif

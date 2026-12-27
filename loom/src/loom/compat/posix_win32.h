@@ -70,8 +70,9 @@ typedef int mode_t;
 #define O_BINARY _O_BINARY
 #endif
 
-// open: forces binary mode and rejects reparse points when O_NOFOLLOW is set,
-// and reports directories as EISDIR (matching POSIX open semantics).
+// open: forces binary mode, rejects existing entries on O_CREAT|O_EXCL,
+// rejects reparse points when O_NOFOLLOW is set, and reports directories as
+// EISDIR (matching POSIX open semantics).
 static inline int loom_win_open(const char* path, int flags, ...) {
   int mode = 0;
   if ((flags & _O_CREAT) != 0) {
@@ -82,6 +83,10 @@ static inline int loom_win_open(const char* path, int flags, ...) {
   }
   const DWORD attrs = GetFileAttributesA(path);
   if (attrs != INVALID_FILE_ATTRIBUTES) {
+    if ((flags & (_O_CREAT | _O_EXCL)) == (_O_CREAT | _O_EXCL)) {
+      errno = EEXIST;
+      return -1;
+    }
     if ((flags & LOOM_WIN_O_NOFOLLOW) != 0 &&
         (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
       errno = ELOOP;
@@ -92,8 +97,15 @@ static inline int loom_win_open(const char* path, int flags, ...) {
       return -1;
     }
   }
+  int pmode = 0;
+  if ((flags & _O_CREAT) != 0) {
+    if ((mode & 0400) != 0) pmode |= _S_IREAD;
+    if ((mode & 0200) != 0) pmode |= _S_IWRITE;
+    if (pmode == 0) pmode = _S_IREAD | _S_IWRITE;
+  }
   return _open(path,
-               (flags & ~LOOM_WIN_O_NOFOLLOW) | _O_BINARY | _O_NOINHERIT, mode);
+               (flags & ~LOOM_WIN_O_NOFOLLOW) | _O_BINARY | _O_NOINHERIT,
+               pmode);
 }
 #define open loom_win_open
 
@@ -106,9 +118,31 @@ static inline ssize_t loom_win_write(int fd, const void* buffer,
 
 static inline ssize_t loom_win_pread64(int fd, void* buffer, size_t count,
                                        int64_t offset) {
-  if (_lseeki64(fd, offset, SEEK_SET) < 0) return -1;
+  if (offset < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  const intptr_t osf = _get_osfhandle(fd);
+  if (osf == -1) {
+    errno = EBADF;
+    return -1;
+  }
+  if (count == 0) return 0;
   if (count > 0x7fffffffu) count = 0x7fffffffu;
-  return (ssize_t)_read(fd, buffer, (unsigned int)count);
+  OVERLAPPED ov;
+  memset(&ov, 0, sizeof(ov));
+  ov.Offset = (DWORD)((uint64_t)offset & 0xFFFFFFFFULL);
+  ov.OffsetHigh = (DWORD)((uint64_t)offset >> 32);
+  DWORD bytes_read = 0;
+  if (!ReadFile((HANDLE)osf, buffer, (DWORD)count, &bytes_read, &ov)) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_HANDLE_EOF) {
+      return 0;
+    }
+    errno = (error == ERROR_ACCESS_DENIED) ? EACCES : EIO;
+    return -1;
+  }
+  return (ssize_t)bytes_read;
 }
 #define pread loom_win_pread64
 
@@ -132,6 +166,8 @@ static inline int loom_win_rename(const char* old_path,
       errno = ENOENT;
       break;
     case ERROR_ACCESS_DENIED:
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
       errno = EACCES;
       break;
     case ERROR_ALREADY_EXISTS:
@@ -177,6 +213,22 @@ static inline DIR* opendir(const char* path) {
     errno = EINVAL;
     return NULL;
   }
+  const DWORD attrs = GetFileAttributesA(path);
+  if (attrs == INVALID_FILE_ATTRIBUTES) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+      errno = ENOENT;
+    } else if (error == ERROR_ACCESS_DENIED) {
+      errno = EACCES;
+    } else {
+      errno = EIO;
+    }
+    return NULL;
+  }
+  if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    errno = ENOTDIR;
+    return NULL;
+  }
   const size_t length = strlen(path);
   char* pattern = (char*)malloc(length + 3);
   if (!pattern) {
@@ -196,7 +248,19 @@ static inline DIR* opendir(const char* path) {
   free(pattern);
   if (handle == INVALID_HANDLE_VALUE) {
     const DWORD error = GetLastError();
-    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+    if (error == ERROR_FILE_NOT_FOUND) {
+      // Empty root directory (e.g. "X:\\") has no "."/".." entries.
+      DIR* dir = (DIR*)calloc(1, sizeof(DIR));
+      if (!dir) {
+        errno = ENOMEM;
+        return NULL;
+      }
+      dir->handle = INVALID_HANDLE_VALUE;
+      dir->first = 0;
+      dir->entry.d_name[0] = '\0';
+      return dir;
+    }
+    if (error == ERROR_PATH_NOT_FOUND) {
       errno = ENOENT;
     } else if (error == ERROR_ACCESS_DENIED) {
       errno = EACCES;
@@ -219,10 +283,14 @@ static inline DIR* opendir(const char* path) {
 }
 
 static inline struct dirent* readdir(DIR* dir) {
-  if (!dir) return NULL;
+  if (!dir || dir->handle == INVALID_HANDLE_VALUE) return NULL;
   if (dir->first) {
     dir->first = 0;
   } else if (!FindNextFileA(dir->handle, &dir->find_data)) {
+    const DWORD error = GetLastError();
+    if (error != ERROR_NO_MORE_FILES) {
+      errno = (error == ERROR_ACCESS_DENIED) ? EACCES : EIO;
+    }
     return NULL;
   }
   strncpy(dir->entry.d_name, dir->find_data.cFileName,
