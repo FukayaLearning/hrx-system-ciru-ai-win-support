@@ -434,6 +434,7 @@ loom_cc_library(
         ":configuration",
         ":registry",
         "//loom/binding/c:loomc",
+        "//loom/src/loom/compat:win32",
         "//loom/src/loom/model:card",
         "//loom/src/loom/runtime:wake",
         "//loom/src/loom/runtime/device",

@@ -8,22 +8,19 @@
 
 #include <ctype.h>
 #include <errno.h>
-#if defined(_WIN32)
-#include "loom/compat/pthread_win32.h"
-#else
-#include <pthread.h>
-#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#include "loom/runtime/command/program.h"
+
 #if defined(_WIN32)
 #include "loom/compat/pthread_win32.h"
 #else
+#include <pthread.h>
 #include <unistd.h>
 #endif
-
-#include "loom/runtime/command/program.h"
 
 // Fixed 256-byte-aligned layout of %npu_bridge for capacity T_cap tokens:
 //   [0]              MARKER + CTRL  (4096 B: 8-byte timestamp sentinel slots)
@@ -413,8 +410,15 @@ static bool loom_npu_resolve_manifest_path(iree_string_view_t model_dir,
     const int written = snprintf(out_path, out_cap,
                                  "%.*s/parameter/npu-prefill-manifest.json",
                                  (int)model_dir.size, model_dir.data);
-    if (written > 0 && (size_t)written < out_cap && _access(out_path, R_OK) == 0) {
-      return true;
+    if (written > 0 && (size_t)written < out_cap) {
+#if defined(_WIN32)
+      const int access_result = _access(out_path, R_OK);
+#else
+      const int access_result = access(out_path, R_OK);
+#endif
+      if (access_result == 0) {
+        return true;
+      }
     }
   }
   out_path[0] = '\0';

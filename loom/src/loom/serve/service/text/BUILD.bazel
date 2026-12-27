@@ -946,6 +946,7 @@ loom_cc_library(
         ":vocab_mask",
         "//build_tools/bazel:pthreads",
         "//loom/binding/c:loomc",
+        "//loom/src/loom/compat:win32",
         "//loom/src/loom/runtime/command:program",
         "//loom/src/loom/runtime/device",
         "//loom/src/loom/runtime/execution",
@@ -1313,6 +1314,7 @@ loom_cc_library(
     hdrs = ["prefix_disk_store.h"],
     deps = [
         "//build_tools/bazel:pthreads",
+        "//loom/src/loom/compat:win32",
         "//loom/src/loom/runtime/storage:snapshot",
         "//loom/src/loom/util:digest",
         "//runtime/src/iree/base",
@@ -1325,6 +1327,7 @@ loom_cc_test(
     srcs = ["prefix_disk_store_test.cc"],
     deps = [
         ":prefix_disk_store",
+        "//loom/src/loom/compat:win32",
         "//loom/src/loom/runtime/storage:snapshot",
         "//loom/src/loom/util:digest",
         "//runtime/src/iree/base",

@@ -92,7 +92,8 @@ static inline int loom_win_open(const char* path, int flags, ...) {
       return -1;
     }
   }
-  return _open(path, flags | _O_BINARY | _O_NOINHERIT, mode);
+  return _open(path,
+               (flags & ~LOOM_WIN_O_NOFOLLOW) | _O_BINARY | _O_NOINHERIT, mode);
 }
 #define open loom_win_open
 
