@@ -16,11 +16,29 @@
 #include "loom/runtime/command/program.h"
 
 #if defined(_WIN32)
+#include <malloc.h>
 #include "loom/compat/pthread_win32.h"
 #else
 #include <pthread.h>
 #include <unistd.h>
 #endif
+
+static void* loom_npu_aligned_alloc(size_t alignment, size_t size) {
+#if defined(_WIN32)
+  return _aligned_malloc(size, alignment);
+#else
+  void* ptr = NULL;
+  return posix_memalign(&ptr, alignment, size) == 0 ? ptr : NULL;
+#endif
+}
+
+static void loom_npu_aligned_free(void* ptr) {
+#if defined(_WIN32)
+  _aligned_free(ptr);
+#else
+  free(ptr);
+#endif
+}
 
 // Fixed 256-byte-aligned layout of %npu_bridge for capacity T_cap tokens:
 //   [0]              MARKER + CTRL  (4096 B: 8-byte timestamp sentinel slots)
@@ -1826,10 +1844,15 @@ iree_status_t loom_npu_driver_create(
       // scratch buffers for mock op calls.
       driver->mock_in_elems = 256u * 4096u;
       driver->mock_out_elems = 256u * 8192u;
-      if (posix_memalign((void**)&driver->mock_in_buf, 256,
-                         driver->mock_in_elems * sizeof(uint16_t)) != 0 ||
-          posix_memalign((void**)&driver->mock_out_buf, 256,
-                         driver->mock_out_elems * sizeof(uint16_t)) != 0) {
+      driver->mock_in_buf = (uint16_t*)loom_npu_aligned_alloc(
+          256, driver->mock_in_elems * sizeof(uint16_t));
+      driver->mock_out_buf = (uint16_t*)loom_npu_aligned_alloc(
+          256, driver->mock_out_elems * sizeof(uint16_t));
+      if (!driver->mock_in_buf || !driver->mock_out_buf) {
+        loom_npu_aligned_free(driver->mock_in_buf);
+        loom_npu_aligned_free(driver->mock_out_buf);
+        driver->mock_in_buf = NULL;
+        driver->mock_out_buf = NULL;
         status = iree_make_status(IREE_STATUS_RESOURCE_EXHAUSTED,
                                   "failed to allocate mock NPU scratch");
       } else {
@@ -1846,13 +1869,19 @@ iree_status_t loom_npu_driver_create(
   if (iree_status_is_ok(status) && driver->npu_ctx && !driver->mock_in_buf) {
     driver->mock_in_elems = 2048u;
     driver->mock_out_elems = 2048u;
-    if (posix_memalign((void**)&driver->mock_in_buf, 256,
-                       driver->mock_in_elems * sizeof(uint16_t)) == 0 &&
-        posix_memalign((void**)&driver->mock_out_buf, 256,
-                       driver->mock_out_elems * sizeof(uint16_t)) == 0) {
+    driver->mock_in_buf = (uint16_t*)loom_npu_aligned_alloc(
+        256, driver->mock_in_elems * sizeof(uint16_t));
+    driver->mock_out_buf = (uint16_t*)loom_npu_aligned_alloc(
+        256, driver->mock_out_elems * sizeof(uint16_t));
+    if (driver->mock_in_buf && driver->mock_out_buf) {
       memset(driver->mock_in_buf, 0, driver->mock_in_elems * sizeof(uint16_t));
       memset(driver->mock_out_buf, 0,
              driver->mock_out_elems * sizeof(uint16_t));
+    } else {
+      loom_npu_aligned_free(driver->mock_in_buf);
+      loom_npu_aligned_free(driver->mock_out_buf);
+      driver->mock_in_buf = NULL;
+      driver->mock_out_buf = NULL;
     }
   }
 
@@ -1978,8 +2007,8 @@ void loom_npu_driver_destroy(loom_npu_driver_t* driver) {
     loom_npu_inflight_unmap(&driver->inflight);
     iree_hal_buffer_release(driver->bridge_buffer);
     iree_hal_pool_release(driver->bridge_pool);
-    free(driver->mock_in_buf);
-    free(driver->mock_out_buf);
+    loom_npu_aligned_free(driver->mock_in_buf);
+    loom_npu_aligned_free(driver->mock_out_buf);
   }
   iree_status_ignore(driver->last_status);
   pthread_cond_destroy(&driver->cond);

@@ -1733,6 +1733,46 @@ static iree_status_t loom_fp_update_fs_path(
   return status;
 }
 #else
+static bool loom_fp_is_win_separator(char c) { return c == '/' || c == '\\'; }
+
+static void loom_fp_trim_trailing_separators(char* path) {
+  size_t length = strlen(path);
+  while (length > 1 && loom_fp_is_win_separator(path[length - 1])) {
+    if (length == 3 && path[1] == ':') break;
+    path[--length] = '\0';
+  }
+}
+
+static iree_status_t loom_fp_join_fs_path(const char* dir_path,
+                                          const char* name,
+                                          iree_allocator_t host_allocator,
+                                          char** out_path) {
+  *out_path = NULL;
+  const iree_host_size_t dir_len = strlen(dir_path);
+  const iree_host_size_t name_len = strlen(name);
+  const bool need_sep =
+      dir_len > 0 && !loom_fp_is_win_separator(dir_path[dir_len - 1]);
+  iree_host_size_t total = 0;
+  if (!iree_host_size_checked_add(dir_len, need_sep ? 1 : 0, &total) ||
+      !iree_host_size_checked_add(total, name_len, &total) ||
+      !iree_host_size_checked_add(total, 1, &total)) {
+    return iree_make_status(IREE_STATUS_RESOURCE_EXHAUSTED,
+                            "asset path exceeds representable size");
+  }
+  char* copy = NULL;
+  IREE_RETURN_IF_ERROR(
+      iree_allocator_malloc(host_allocator, total, (void**)&copy));
+  memcpy(copy, dir_path, dir_len);
+  iree_host_size_t pos = dir_len;
+  if (need_sep) {
+    copy[pos++] = '\\';
+  }
+  memcpy(copy + pos, name, name_len);
+  copy[pos + name_len] = '\0';
+  *out_path = copy;
+  return iree_ok_status();
+}
+
 static iree_status_t loom_fp_collect_dir_path(
     const char* dir_path, iree_string_view_t rel_prefix, uint32_t depth,
     loom_fp_dir_file_list_t* list, iree_allocator_t host_allocator) {
@@ -1749,14 +1789,23 @@ static iree_status_t loom_fp_collect_dir_path(
         "failed to open directory stream for model fingerprint");
   }
   iree_status_t status = iree_ok_status();
-  struct dirent* entry = NULL;
-  while (iree_status_is_ok(status) && (entry = readdir(dir)) != NULL) {
+  for (;;) {
+    errno = 0;
+    struct dirent* entry = readdir(dir);
+    if (!entry) {
+      if (errno != 0) {
+        status = iree_make_status(
+            iree_status_code_from_errno(errno),
+            "failed to read directory entry for model fingerprint");
+      }
+      break;
+    }
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
       continue;
     }
     char* child_path = NULL;
-    status = loom_fp_join_rel_path(iree_make_cstring_view(dir_path),
-                                   entry->d_name, host_allocator, &child_path);
+    status = loom_fp_join_fs_path(dir_path, entry->d_name, host_allocator,
+                                  &child_path);
     if (!iree_status_is_ok(status)) {
       break;
     }
@@ -1853,6 +1902,7 @@ static iree_status_t loom_fp_update_fs_path(
   char* resolved = NULL;
   IREE_RETURN_IF_ERROR(loom_runtime_path_resolve(base_directory, locator,
                                                  host_allocator, &resolved));
+  loom_fp_trim_trailing_separators(resolved);
   struct stat st;
   memset(&st, 0, sizeof(st));
   if (stat(resolved, &st) != 0) {

@@ -432,21 +432,45 @@ static iree_status_t loom_prefix_disk_mkdir_p(const char* path,
       iree_allocator_malloc(allocator, length + 1, (void**)&mutable_path));
   memcpy(mutable_path, path, length + 1);
 
-  // Strip trailing slashes (except root "/" or a Windows drive root).
+  // Strip trailing slashes (except root "/", Windows drive root, or UNC root).
   size_t end = length;
-  while (end > 1 &&
-         loom_prefix_disk_is_path_separator(mutable_path[end - 1])) {
+  size_t min_root = 1;
 #if defined(_WIN32)
-    if (end == 3 && mutable_path[1] == ':') break;
+  if (length >= 2 && loom_prefix_disk_is_path_separator(mutable_path[0]) &&
+      loom_prefix_disk_is_path_separator(mutable_path[1])) {
+    // Preserve "\\server\share" prefix for UNC paths.
+    size_t pos = 2;
+    while (pos < length && !loom_prefix_disk_is_path_separator(mutable_path[pos])) {
+      ++pos;
+    }
+    while (pos < length && loom_prefix_disk_is_path_separator(mutable_path[pos])) {
+      ++pos;
+    }
+    while (pos < length && !loom_prefix_disk_is_path_separator(mutable_path[pos])) {
+      ++pos;
+    }
+    min_root = pos;
+  } else if (length >= 3 && mutable_path[1] == ':' &&
+             loom_prefix_disk_is_path_separator(mutable_path[2])) {
+    min_root = 3;
+  }
 #endif
+  while (end > min_root &&
+         loom_prefix_disk_is_path_separator(mutable_path[end - 1])) {
     mutable_path[--end] = '\0';
   }
 
   iree_status_t status = iree_ok_status();
   size_t i = 1;
 #if defined(_WIN32)
-  // Skip over a "C:" drive designator so we never mkdir("C:").
-  if (end >= 2 && mutable_path[1] == ':') {
+  // Skip over a "C:\" drive root or "\\server\share" UNC root so we never
+  // call mkdir on the drive or share itself.
+  if (min_root > 1) {
+    i = min_root;
+    while (i < end && loom_prefix_disk_is_path_separator(mutable_path[i])) {
+      ++i;
+    }
+  } else if (end >= 2 && mutable_path[1] == ':') {
     i = 3;
   }
 #endif
