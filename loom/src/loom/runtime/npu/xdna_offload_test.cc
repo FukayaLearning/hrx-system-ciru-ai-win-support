@@ -466,13 +466,13 @@ TEST_F(XdnaOffloadTest, RejectsInvalidSplitGridSchemaAndBadChecksum) {
 
     // AUTO mode must degrade cleanly: OK status, ctx == nullptr.
     loom_npu_ctx_t* auto_ctx = reinterpret_cast<loom_npu_ctx_t*>(0x1);
-    IREE_EXPECT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, c.max_tile,
+    IREE_EXPECT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, c.max_tile,
                                  LOOM_NPU_MODE_AUTO, &auto_ctx));
     EXPECT_EQ(auto_ctx, nullptr);
 
     // REQUIRED mode must fail loudly: non-OK status, ctx == nullptr.
     loom_npu_ctx_t* req_ctx = reinterpret_cast<loom_npu_ctx_t*>(0x1);
-    iree_status_t st = loom_npu_init(sidecar.manifest_path.c_str(), 0, 4,
+    iree_status_t st = loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4,
                                      c.max_tile, LOOM_NPU_MODE_REQUIRED, &req_ctx);
     EXPECT_FALSE(iree_status_is_ok(st));
     EXPECT_EQ(req_ctx, nullptr);
@@ -493,7 +493,7 @@ TEST_F(XdnaOffloadTest, OpWidthsAndLayerRangeFiltering) {
 
   // Initialize strictly for layers [1, 4) (layers 1, 2 = GDN; layer 3 = QSA).
   loom_npu_ctx_t* ctx = nullptr;
-  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 1, 4, 4096,
+  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 1, 4, 4096,
                                LOOM_NPU_MODE_REQUIRED, &ctx));
   ASSERT_NE(ctx, nullptr);
   EXPECT_TRUE(loom_npu_is_healthy(ctx));
@@ -555,7 +555,7 @@ TEST_F(XdnaOffloadTest, TailPaddingAndMultiSliceDoNotOverwriteSentinelRows) {
   auto sidecar = BuildSyntheticSidecar(MakeCaseDir("tails"), spec);
 
   loom_npu_ctx_t* ctx = nullptr;
-  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                LOOM_NPU_MODE_REQUIRED, &ctx));
   ASSERT_NE(ctx, nullptr);
 
@@ -671,7 +671,7 @@ TEST_F(XdnaOffloadTest, AsyncSubmitReturnsMonotonicTickets) {
   ScopedEnv env_backend("LOOM_NPU_BACKEND", "mock");
   auto sidecar = BuildSyntheticSidecar(MakeCaseDir("async"), SplitSpec{});
   loom_npu_ctx_t* ctx = nullptr;
-  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                LOOM_NPU_MODE_REQUIRED, &ctx));
 
   std::vector<uint16_t> in(16 * 2048, F32ToBf16Rne(0.125f));
@@ -697,7 +697,7 @@ TEST_F(XdnaOffloadTest, InjectedRuntimeErrorMarksUnhealthyAndDrainsCleanly) {
   ScopedEnv env_backend("LOOM_NPU_BACKEND", "mock");
   auto sidecar = BuildSyntheticSidecar(MakeCaseDir("err"), SplitSpec{});
   loom_npu_ctx_t* ctx = nullptr;
-  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                LOOM_NPU_MODE_REQUIRED, &ctx));
   loom_npu_inject_fault_for_test(ctx, 1, LOOM_NPU_OP_GDN_Z,
                                  LOOM_NPU_FAULT_RUNTIME_ERROR);
@@ -728,7 +728,7 @@ TEST_F(XdnaOffloadTest, InjectedRecoverableTimeoutPoisonsAndCancelsQueuedWork) {
   ScopedEnv env_backend("LOOM_NPU_BACKEND", "mock");
   auto sidecar = BuildSyntheticSidecar(MakeCaseDir("timeout"), SplitSpec{});
   loom_npu_ctx_t* ctx = nullptr;
-  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                LOOM_NPU_MODE_REQUIRED, &ctx));
   loom_npu_inject_fault_for_test(ctx, 1, LOOM_NPU_OP_GDN_Z,
                                  LOOM_NPU_FAULT_TIMEOUT_RECOVERABLE);
@@ -763,7 +763,7 @@ TEST_F(XdnaOffloadTest, InjectedUnretirableFaultQuarantinesAndReturnsFalse) {
   ScopedEnv env_grace("LOOM_NPU_DRAIN_GRACE_MS", "60");
   auto sidecar = BuildSyntheticSidecar(MakeCaseDir("quarantine"), SplitSpec{});
   loom_npu_ctx_t* ctx = nullptr;
-  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+  IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                LOOM_NPU_MODE_REQUIRED, &ctx));
   loom_npu_inject_fault_for_test(ctx, 1, LOOM_NPU_OP_GDN_Z,
                                  LOOM_NPU_FAULT_UNRETIRABLE);
@@ -799,12 +799,12 @@ TEST_F(XdnaOffloadTest, XrtBackendAutoFallbackWhenUnavailable) {
   auto sidecar = BuildSyntheticSidecar(MakeCaseDir("xrt_missing"), SplitSpec{});
 
   loom_npu_ctx_t* auto_ctx = reinterpret_cast<loom_npu_ctx_t*>(0x1);
-  IREE_EXPECT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+  IREE_EXPECT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                LOOM_NPU_MODE_AUTO, &auto_ctx));
   EXPECT_EQ(auto_ctx, nullptr);
 
   loom_npu_ctx_t* req_ctx = reinterpret_cast<loom_npu_ctx_t*>(0x1);
-  iree_status_t st = loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+  iree_status_t st = loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                    LOOM_NPU_MODE_REQUIRED, &req_ctx);
   EXPECT_FALSE(iree_status_is_ok(st));
   EXPECT_EQ(req_ctx, nullptr);
@@ -820,7 +820,7 @@ TEST_F(XdnaOffloadTest, PipelinedQueuedJobAbortsWithoutExecutingWhenPriorJobFail
   // ticket_b MUST abort without executing BEFORE drain_and_poison is called.
   {
     loom_npu_ctx_t* ctx = nullptr;
-    IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+    IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                  LOOM_NPU_MODE_REQUIRED, &ctx));
     loom_npu_inject_fault_for_test(ctx, 0, LOOM_NPU_OP_GDN_Z,
                                    LOOM_NPU_FAULT_RUNTIME_ERROR);
@@ -857,7 +857,7 @@ TEST_F(XdnaOffloadTest, PipelinedQueuedJobAbortsWithoutExecutingWhenPriorJobFail
   // triggers timeout & poisons/cancels ticket_b BEFORE drain_and_poison.
   {
     loom_npu_ctx_t* ctx = nullptr;
-    IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+    IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                  LOOM_NPU_MODE_REQUIRED, &ctx));
     loom_npu_inject_fault_for_test(ctx, 0, LOOM_NPU_OP_GDN_Z,
                                    LOOM_NPU_FAULT_TIMEOUT_RECOVERABLE);
@@ -888,7 +888,7 @@ TEST_F(XdnaOffloadTest, PipelinedQueuedJobAbortsWithoutExecutingWhenPriorJobFail
   // loom_npu_wait timeout on ticket_a MUST abort ticket_b BEFORE drain_and_poison.
   {
     loom_npu_ctx_t* ctx = nullptr;
-    IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.c_str(), 0, 4, 4096,
+    IREE_ASSERT_OK(loom_npu_init(sidecar.manifest_path.string().c_str(), 0, 4, 4096,
                                  LOOM_NPU_MODE_REQUIRED, &ctx));
     loom_npu_inject_fault_for_test(ctx, 0, LOOM_NPU_OP_GDN_Z,
                                    LOOM_NPU_FAULT_UNRETIRABLE);
@@ -933,7 +933,7 @@ TEST_F(XdnaOffloadTest, KernelBundleMetaRejectsInvalidTileDimsAndInstVariants) {
         "inst_variants": {"256": "k.bin", "512": "k512.bin"}
       })");
   EXPECT_TRUE(loom_npu_validate_kernel_bundle_json_for_test(
-      valid.c_str(), "bfp16ebs8", 2048, 512));
+      valid.string().c_str(), "bfp16ebs8", 2048, 512));
 
   struct BadMeta {
     const char* name;
@@ -962,7 +962,7 @@ TEST_F(XdnaOffloadTest, KernelBundleMetaRejectsInvalidTileDimsAndInstVariants) {
     SCOPED_TRACE(c.name);
     auto p = write_meta(c.name, c.json);
     EXPECT_FALSE(loom_npu_validate_kernel_bundle_json_for_test(
-        p.c_str(), "bfp16ebs8", 2048, 512));
+        p.string().c_str(), "bfp16ebs8", 2048, 512));
   }
 }
 
