@@ -21,17 +21,30 @@ static amdf_status_t amdf_gpu_linux_dxg_query_adapter_info(
       amdf_linux_dxg_kmt_query_adapter_info(&endpoint->instance->kmt, &query));
 }
 
-amdf_status_t amdf_gpu_linux_dxg_query_local_capacity(
-    const amdf_platform_endpoint_t* endpoint, uint64_t* out_capacity) {
+amdf_status_t amdf_gpu_linux_dxg_query_segment_group_sizes(
+    const amdf_platform_endpoint_t* endpoint, uint64_t* out_local_capacity,
+    uint64_t* out_dedicated_capacity) {
   D3DKMT_SEGMENTGROUPSIZEINFO sizes = {
       .PhysicalAdapterIndex = endpoint->physical_adapter_index,
   };
   const amdf_status_t status = amdf_gpu_linux_dxg_query_adapter_info(
       endpoint, KMTQAITYPE_GETSEGMENTGROUPSIZE, &sizes, sizeof(sizes));
   if (amdf_status_is_ok(status)) {
-    *out_capacity = sizes.LocalMemory;
+    if (out_local_capacity != NULL) {
+      *out_local_capacity = sizes.LocalMemory;
+    }
+    if (out_dedicated_capacity != NULL) {
+      *out_dedicated_capacity = sizes.LegacyInfo.DedicatedVideoMemorySize;
+    }
   }
   return status;
+}
+
+amdf_status_t amdf_gpu_linux_dxg_query_local_capacity(
+    const amdf_platform_endpoint_t* endpoint, uint64_t* out_capacity) {
+  uint64_t dedicated_capacity = 0;
+  return amdf_gpu_linux_dxg_query_segment_group_sizes(endpoint, out_capacity,
+                                                      &dedicated_capacity);
 }
 
 amdf_status_t amdf_gpu_linux_dxg_query_memory_capabilities(

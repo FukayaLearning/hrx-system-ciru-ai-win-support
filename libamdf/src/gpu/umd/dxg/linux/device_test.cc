@@ -48,6 +48,10 @@ enum class FailureStage {
 struct FakeState {
   // Native package type used to distinguish local from system-backed storage.
   bool is_discrete = false;
+  // Native dedicated video-memory carveout reported via LegacyInfo.
+  uint64_t dedicated_local_capacity = 0;
+  // Native local segment-group capacity reported via LocalMemory.
+  uint64_t local_capacity = UINT64_C(8) << 30;
   // Construction stage that returns an injected failure.
   FailureStage failure_stage = FailureStage::kNone;
   // Number of paging-queue destruction calls that report a terminal failure.
@@ -132,7 +136,9 @@ extern "C" uint32_t __wrap_amdf_linux_dxg_connection_invoke(void* context,
             query->pPrivateDriverData);
         EXPECT_EQ(sizes->PhysicalAdapterIndex,
                   current_endpoint->physical_adapter_index);
-        sizes->LocalMemory = UINT64_C(8) << 30;
+        sizes->LegacyInfo.DedicatedVideoMemorySize =
+            current_state->dedicated_local_capacity;
+        sizes->LocalMemory = current_state->local_capacity;
         return current_state->failure_stage == FailureStage::kLocalCapacity
                    ? static_cast<uint32_t>(kNativeFailure)
                    : 0;
@@ -310,7 +316,8 @@ TEST_F(LinuxDxgDeviceTest, OwnsCompleteLogicalAndPagingDevice) {
                 Operation::kQueryMemoryCapabilities,
                 Operation::kQueryStoreCapabilities, Operation::kGetBridgeApi,
                 Operation::kCreateDevice, Operation::kOpenBridgeAdapter,
-                Operation::kCreatePagingQueue}));
+                Operation::kCreatePagingQueue,
+                Operation::kQueryLocalCapacity}));
 
   ASSERT_EQ(amdf_gpu_linux_dxg_device_destroy(device), AMDF_STATUS_OK);
   EXPECT_EQ(state_.operations,
@@ -318,8 +325,25 @@ TEST_F(LinuxDxgDeviceTest, OwnsCompleteLogicalAndPagingDevice) {
                 Operation::kQueryMemoryCapabilities,
                 Operation::kQueryStoreCapabilities, Operation::kGetBridgeApi,
                 Operation::kCreateDevice, Operation::kOpenBridgeAdapter,
-                Operation::kCreatePagingQueue, Operation::kDestroyPagingQueue,
-                Operation::kCloseBridgeAdapter, Operation::kDestroyDevice}));
+                Operation::kCreatePagingQueue, Operation::kQueryLocalCapacity,
+                Operation::kDestroyPagingQueue, Operation::kCloseBridgeAdapter,
+                Operation::kDestroyDevice}));
+}
+
+TEST_F(LinuxDxgDeviceTest, IntegratedCarveoutUsesLocalSegmentGroupCapacity) {
+  state_.is_discrete = false;
+  state_.dedicated_local_capacity = UINT64_C(96) << 30;
+  state_.local_capacity = UINT64_C(112) << 30;
+  amdf_gpu_umd_device_t* device = nullptr;
+  amdf_gpu_umd_device_result_t result = {};
+
+  ASSERT_EQ(amdf_gpu_linux_dxg_device_create(
+                nullptr, &endpoint_, instance_.host_allocator,
+                AMDF_NATIVE_LIFETIME_PROCESS, &device, &result),
+            AMDF_STATUS_OK);
+  EXPECT_EQ(result.memory.flags, AMDF_MEMORY_SCOPE_FLAG_AVAILABLE_BYTES);
+  EXPECT_EQ(result.memory.capacity_byte_length, UINT64_C(112) << 30);
+  ASSERT_EQ(amdf_gpu_linux_dxg_device_destroy(device), AMDF_STATUS_OK);
 }
 
 class LinuxDxgDeviceConstructionFailureTest

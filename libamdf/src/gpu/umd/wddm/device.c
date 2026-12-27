@@ -157,20 +157,29 @@ amdf_status_t amdf_gpu_umd_device_create(
 
   amdf_gpu_umd_device_result_t result = {0};
   if (amdf_status_is_ok(status)) {
-    result.memory.flags = (device->properties.is_discrete
-                               ? 0
-                               : AMDF_MEMORY_SCOPE_FLAG_SYSTEM_BACKED) |
-                          (device->kmt->query_video_memory_info
-                               ? AMDF_MEMORY_SCOPE_FLAG_AVAILABLE_BYTES
-                               : 0);
-    if (device->properties.is_discrete) {
-      D3DKMT_SEGMENTGROUPSIZEINFO sizes = {
-          .PhysicalAdapterIndex = endpoint->physical_adapter_index,
-      };
-      status = amdf_kmt_query_adapter_info(device->kmt, endpoint->adapter,
-                                           KMTQAITYPE_GETSEGMENTGROUPSIZE,
-                                           &sizes, sizeof(sizes));
-      result.memory.capacity_byte_length = sizes.LocalMemory;
+    D3DKMT_SEGMENTGROUPSIZEINFO sizes = {
+        .PhysicalAdapterIndex = endpoint->physical_adapter_index,
+    };
+    status = amdf_kmt_query_adapter_info(device->kmt, endpoint->adapter,
+                                         KMTQAITYPE_GETSEGMENTGROUPSIZE, &sizes,
+                                         sizeof(sizes));
+    if (amdf_status_is_ok(status)) {
+      // Discrete GPUs and APUs with carved-out dedicated VRAM (BIOS/VGM) have
+      // physical local capacity disjoint from OS-visible system RAM. Only pure
+      // shared-memory integrated adapters without dedicated VRAM share the
+      // host system scope directly.
+      const bool has_dedicated_local =
+          device->properties.is_discrete ||
+          (sizes.LegacyInfo.DedicatedVideoMemorySize != 0 &&
+           sizes.LocalMemory != 0);
+      result.memory.flags =
+          (has_dedicated_local ? 0 : AMDF_MEMORY_SCOPE_FLAG_SYSTEM_BACKED) |
+          (device->kmt->query_video_memory_info
+               ? AMDF_MEMORY_SCOPE_FLAG_AVAILABLE_BYTES
+               : 0);
+      if (has_dedicated_local) {
+        result.memory.capacity_byte_length = sizes.LocalMemory;
+      }
     }
   }
   if (amdf_status_is_ok(status)) {

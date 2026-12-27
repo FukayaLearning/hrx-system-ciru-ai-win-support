@@ -37,6 +37,10 @@ enum class Operation {
 struct FakeKmtState {
   // Native result returned by physical-local capacity admission.
   NTSTATUS local_capacity_status = kSuccess;
+  // Native dedicated video-memory carveout reported via LegacyInfo.
+  uint64_t dedicated_local_capacity = 0;
+  // Native local segment-group capacity reported via LocalMemory.
+  uint64_t local_capacity = UINT64_C(8) << 30;
   // Native result returned by the GPU memory-capability query.
   NTSTATUS memory_capabilities_status = kSuccess;
   // Native result returned by the CPU-visible atomic-update-width query.
@@ -94,7 +98,9 @@ NTSTATUS APIENTRY FakeQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO* query) {
     auto* sizes =
         static_cast<D3DKMT_SEGMENTGROUPSIZEINFO*>(query->pPrivateDriverData);
     EXPECT_EQ(sizes->PhysicalAdapterIndex, 0u);
-    sizes->LocalMemory = UINT64_C(8) << 30;
+    sizes->LegacyInfo.DedicatedVideoMemorySize =
+        current_state->dedicated_local_capacity;
+    sizes->LocalMemory = current_state->local_capacity;
     return current_state->local_capacity_status;
   }
   if (query->Type == KMTQAITYPE_WDDM_2_0_CAPS) {
@@ -418,6 +424,43 @@ TEST_P(WindowsGpuDeviceRollbackTest,
   EXPECT_EQ(result.memory.flags, 0u);
   EXPECT_EQ(result.memory.capacity_byte_length, UINT64_C(8) << 30);
   EXPECT_EQ(state_.operations.back(), Operation::kQueryLocalCapacity);
+  EXPECT_EQ(amdf_gpu_umd_device_destroy(device), AMDF_STATUS_OK);
+}
+
+TEST_P(WindowsGpuDeviceRollbackTest,
+       IntegratedCarveoutScopeUsesLocalSegmentGroupCapacity) {
+  amdf_test_wddm_provider_set_adapter_close_failures(0);
+  state_.dedicated_local_capacity = UINT64_C(96) << 30;
+  state_.local_capacity = UINT64_C(112) << 30;
+  state_.paging_sync_object = 0x30;
+  state_.paging_queue_destroy_failures_remaining = 0;
+  amdf_gpu_umd_device_t* device = nullptr;
+  amdf_gpu_umd_device_result_t result = {};
+  ASSERT_EQ(
+      amdf_gpu_umd_device_create(nullptr, endpoint_, instance_.host_allocator,
+                                 GetParam(), &device, &result),
+      AMDF_STATUS_OK);
+  EXPECT_EQ(result.memory.flags, 0u);
+  EXPECT_EQ(result.memory.capacity_byte_length, UINT64_C(112) << 30);
+  EXPECT_EQ(state_.operations.back(), Operation::kQueryLocalCapacity);
+  EXPECT_EQ(amdf_gpu_umd_device_destroy(device), AMDF_STATUS_OK);
+}
+
+TEST_P(WindowsGpuDeviceRollbackTest,
+       IntegratedCarveoutWithZeroLocalCapacityFallsBackToSystemBacked) {
+  amdf_test_wddm_provider_set_adapter_close_failures(0);
+  state_.dedicated_local_capacity = UINT64_C(96) << 30;
+  state_.local_capacity = 0;
+  state_.paging_sync_object = 0x30;
+  state_.paging_queue_destroy_failures_remaining = 0;
+  amdf_gpu_umd_device_t* device = nullptr;
+  amdf_gpu_umd_device_result_t result = {};
+  ASSERT_EQ(
+      amdf_gpu_umd_device_create(nullptr, endpoint_, instance_.host_allocator,
+                                 GetParam(), &device, &result),
+      AMDF_STATUS_OK);
+  EXPECT_EQ(result.memory.flags, AMDF_MEMORY_SCOPE_FLAG_SYSTEM_BACKED);
+  EXPECT_EQ(result.memory.capacity_byte_length, 0u);
   EXPECT_EQ(amdf_gpu_umd_device_destroy(device), AMDF_STATUS_OK);
 }
 

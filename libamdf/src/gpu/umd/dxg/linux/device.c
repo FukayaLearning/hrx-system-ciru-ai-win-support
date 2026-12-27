@@ -87,12 +87,20 @@ amdf_status_t amdf_gpu_linux_dxg_device_create(
 
   amdf_gpu_umd_device_result_t result = {0};
   if (amdf_status_is_ok(status)) {
-    result.memory.flags = AMDF_MEMORY_SCOPE_FLAG_AVAILABLE_BYTES;
-    if (device->properties.is_discrete) {
-      status = amdf_gpu_linux_dxg_query_local_capacity(
-          endpoint, &result.memory.capacity_byte_length);
-    } else {
-      result.memory.flags |= AMDF_MEMORY_SCOPE_FLAG_SYSTEM_BACKED;
+    uint64_t local_capacity = 0;
+    uint64_t dedicated_capacity = 0;
+    status = amdf_gpu_linux_dxg_query_segment_group_sizes(
+        endpoint, &local_capacity, &dedicated_capacity);
+    if (amdf_status_is_ok(status)) {
+      const bool has_dedicated_local =
+          device->properties.is_discrete ||
+          (dedicated_capacity != 0 && local_capacity != 0);
+      result.memory.flags =
+          AMDF_MEMORY_SCOPE_FLAG_AVAILABLE_BYTES |
+          (has_dedicated_local ? 0 : AMDF_MEMORY_SCOPE_FLAG_SYSTEM_BACKED);
+      if (has_dedicated_local) {
+        result.memory.capacity_byte_length = local_capacity;
+      }
     }
   }
   if (amdf_status_is_ok(status)) {
