@@ -163,6 +163,7 @@ class ReleaseTest(unittest.TestCase):
         for version, channel in (
             ("1.2.3", ReleaseChannel.STABLE),
             ("1.2.3rc1", ReleaseChannel.PRERELEASE),
+            ("0.3.0+ciru.5", ReleaseChannel.STABLE),
         ):
             with self.subTest(version=version):
                 identity = parse_identity(
@@ -463,6 +464,29 @@ class ReleaseTest(unittest.TestCase):
     def test_prepare_cannot_edit_implicit_bazel_runfiles(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             main(["prepare", "--version", "1.2.4", "--catalog", self.identity.catalog])
+
+    def test_local_version_profile_suffix_and_stamp(self):
+        identity = parse_identity(
+            {
+                "package-version": "0.3.0+ciru.5",
+                "model-catalog": "github:ROCm/hrx-loom-library@v0.3.0",
+            }
+        )
+        self.assertEqual(identity.wheel_version("release"), "0.3.0+ciru.5")
+        self.assertEqual(identity.wheel_version("tracy"), "0.3.0+ciru.5.tracy")
+        self.assertEqual(identity.wheel_version("debug"), "0.3.0+ciru.5.debug")
+        self.assertEqual(identity.wheel_version("asan"), "0.3.0+ciru.5.asan")
+        self.assertEqual(
+            identity.server_stamp("deadbeef", "release"),
+            ["--stamp", "--embed_label=0.3.0+ciru.5@deadbeef"],
+        )
+        with self.assertRaisesRegex(ValueError, "reserved profile names"):
+            parse_identity(
+                {
+                    "package-version": "0.3.0+ciru.5.debug",
+                    "model-catalog": "github:ROCm/hrx-loom-library@v0.3.0",
+                }
+            )
 
 
 if __name__ == "__main__":

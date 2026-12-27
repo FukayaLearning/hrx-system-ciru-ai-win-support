@@ -19,15 +19,15 @@ _metadata = rule(
 )
 
 def _distribution_version(version):
-    if "+" in version:
-        fail("Supply the base SDK version; the native configuration owns the local version suffix")
+    base = version.split("+", 1)[0]
+    sep = "." if "+" in version else "+"
     versions = {
         Label("//loom/packaging/python:profile_release"): version,
-        Label("//loom/packaging/python:profile_tracy"): version + "+tracy",
-        Label("//loom/packaging/python:profile_debug"): version + "+debug",
-        Label("//loom/packaging/python:profile_asan"): version + "+asan",
+        Label("//loom/packaging/python:profile_tracy"): version + sep + "tracy",
+        Label("//loom/packaging/python:profile_debug"): version + sep + "debug",
+        Label("//loom/packaging/python:profile_asan"): version + sep + "asan",
     }
-    if ".dev" in version:
+    if ".dev" in base:
         versions[Label("//loom/packaging/python:profile_development")] = version
     return select(
         versions,

@@ -20,7 +20,8 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 _NUMBER = r"(?:0|[1-9][0-9]*)"
 _RELEASE = rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:(?:a|b|rc){_NUMBER})?"
-_VERSION = re.compile(rf"{_RELEASE}(?:\.dev{_NUMBER})?")
+_LOCAL = r"[a-z0-9]+(?:\.[a-z0-9]+)*"
+_VERSION = re.compile(rf"{_RELEASE}(?:\.dev{_NUMBER})?(?:\+{_LOCAL})?")
 _MAIN_DEVELOPMENT_VERSION = re.compile(rf"({_NUMBER})\.({_NUMBER})\.({_NUMBER})\.dev0")
 _CATALOG = re.compile(r"github:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([^\s]+)")
 PROFILES = ("release", "tracy", "debug", "asan")
@@ -47,16 +48,20 @@ class Identity:
         return "v" + self.version
 
     def wheel_version(self, profile: str) -> str:
-        return self.version if profile == "release" else f"{self.version}+{profile}"
+        if profile == "release":
+            return self.version
+        separator = "." if "+" in self.version else "+"
+        return f"{self.version}{separator}{profile}"
 
     def server_stamp(self, commit: str, profile: str = "release") -> list[str]:
         return ["--stamp", f"--embed_label={self.wheel_version(profile)}@{commit}"]
 
     @property
     def release_channel(self) -> ReleaseChannel:
-        if ".dev" in self.version:
+        base = self.version.split("+", 1)[0]
+        if ".dev" in base:
             raise ValueError("A release needs a non-development version")
-        if re.fullmatch(rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}", self.version):
+        if re.fullmatch(rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}", base):
             return ReleaseChannel.STABLE
         return ReleaseChannel.PRERELEASE
 
@@ -82,8 +87,16 @@ def parse_identity(document: object) -> Identity:
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
         raise ValueError(
             "package-version must use X.Y.Z, X.Y.ZaN, X.Y.ZbN, or X.Y.ZrcN, "
-            "optionally followed by .devN"
+            "optionally followed by .devN and +local"
         )
+    if "+" in version:
+        local_segments = version.split("+", 1)[1].split(".")
+        reserved_profiles = set(PROFILES) - {"release"}
+        if any(segment in reserved_profiles for segment in local_segments):
+            raise ValueError(
+                "package-version local suffix must not contain reserved profile names "
+                f"({sorted(reserved_profiles)})"
+            )
     catalog = document["model-catalog"]
     if catalog is not None:
         match = _CATALOG.fullmatch(catalog) if isinstance(catalog, str) else None
