@@ -75,6 +75,15 @@ amdf_status_t amdf_gpu_umd_device_create(
     status = amdf_gpu_kfd_hdp_create(device, &device->hdp);
   }
   if (amdf_status_is_ok(status)) {
+    // Discrete GPUs and APUs with carved-out dedicated VRAM (BIOS/VGM) have
+    // physical local capacity disjoint from OS-visible system RAM. Only pure
+    // shared-memory integrated adapters without a dedicated LOCAL route share
+    // the host system scope directly.
+    const bool has_dedicated_local =
+        !device->topology.integrated ||
+        ((device->topology.memory_features &
+          AMDF_GPU_DEVICE_FEATURE_LOCAL_MEMORY) != 0 &&
+         device->topology.vram.total_byte_length != 0);
     amdf_gpu_umd_device_result_t result = {
         .id = {.words = {endpoint->info.id.words[0], (uintptr_t)device}},
         .reset_epoch = 1,
@@ -87,10 +96,13 @@ amdf_status_t amdf_gpu_umd_device_create(
         .memory =
             {
                 .flags = AMDF_MEMORY_SCOPE_FLAG_AVAILABLE_BYTES |
-                         (device->topology.integrated
-                              ? AMDF_MEMORY_SCOPE_FLAG_SYSTEM_BACKED
-                              : 0),
-                .capacity_byte_length = device->topology.vram.total_byte_length,
+                         (has_dedicated_local
+                              ? 0
+                              : AMDF_MEMORY_SCOPE_FLAG_SYSTEM_BACKED),
+                .capacity_byte_length =
+                    has_dedicated_local
+                        ? device->topology.vram.total_byte_length
+                        : 0,
             },
     };
     amdf_gpu_kfd_user_queue_plans_t plans;

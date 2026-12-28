@@ -360,6 +360,34 @@ amdf_cc_library(
     ],
 )
 
+amdf_cc_test(
+    name = "device_test",
+    srcs = ["device_test.cc"],
+    linkopts = [
+        "-Wl,--wrap=amdf_gpu_kfd_hdp_create",
+        "-Wl,--wrap=amdf_gpu_kfd_instance_descriptor",
+        "-Wl,--wrap=amdf_gpu_kfd_instance_memory_lock",
+        "-Wl,--wrap=amdf_gpu_kfd_instance_prepare_vm",
+        "-Wl,--wrap=amdf_gpu_kfd_topology_initialize",
+        "-Wl,--wrap=amdf_linux_host_cache_query_line_size",
+    ],
+    target_compatible_with = KFD_COMPATIBILITY,
+    deps = [
+        ":device",
+        ":device_state",
+        ":hdp",
+        ":instance",
+        ":memory_lock",
+        ":topology",
+        "//libamdf/src:allocator",
+        "//libamdf/src/gpu/umd:device",
+        "//libamdf/src/platform/linux:endpoint",
+        "//libamdf/src/platform/linux:host_cache",
+        "//third_party:google_test",
+        "//third_party:google_test_main",
+    ],
+)
+
 amdf_cc_library(
     name = "buffer",
     srcs = ["buffer.c"],

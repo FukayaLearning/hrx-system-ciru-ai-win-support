@@ -170,7 +170,11 @@ TEST(LinuxGpuMemoryProfileTest,
   EXPECT_EQ(system.host_mapping.properties,
             AMDF_HOST_MEMORY_PROPERTY_READ_CACHED |
                 AMDF_HOST_MEMORY_PROPERTY_WRITE_BACK);
-  EXPECT_NE(system.supported_flags & AMDF_MEMORY_FLAG_DEVICE_LOCAL, 0u);
+  EXPECT_EQ(system.supported_flags & AMDF_MEMORY_FLAG_DEVICE_LOCAL, 0u);
+  const auto uncached_system =
+      QueryProfile(&device, AMDF_GPU_KFD_MEMORY_PROFILE_SYSTEM_UNCACHED);
+  EXPECT_EQ(uncached_system.supported_flags & AMDF_MEMORY_FLAG_DEVICE_LOCAL,
+            0u);
   EXPECT_EQ(local.memory_class, AMDF_MEMORY_CLASS_LOCAL);
   EXPECT_EQ(local.host_mapping.properties, AMDF_HOST_MEMORY_PROPERTY_NONE);
   EXPECT_NE(local.supported_flags & AMDF_MEMORY_FLAG_HOST_VISIBLE, 0u);

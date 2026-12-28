@@ -308,8 +308,12 @@ amdf_status_t amdf_gpu_kfd_query_memory_profile(
                               AMDF_MEMORY_FLAG_MAPPING_SOURCE |
                               AMDF_MEMORY_FLAG_HOST_MAPPING_SOURCE;
     // Unified backing is local to both CPU and GPU regardless of GPU cache
-    // policy. Keep its SYSTEM acquisition and write-back host mapping.
-    if (topology->integrated) {
+    // policy when no dedicated LOCAL VRAM route is exposed. When an APU has
+    // carved-out dedicated VRAM (LOCAL_MEMORY), LOCAL owns device-local
+    // capacity so device specs and default pools select VRAM rather than the
+    // smaller OS RAM / GTT domain.
+    if (topology->integrated && (topology->memory_features &
+                                 AMDF_GPU_DEVICE_FEATURE_LOCAL_MEMORY) == 0) {
       profile.supported_flags |= AMDF_MEMORY_FLAG_DEVICE_LOCAL;
     }
     if (uncached_system) {
